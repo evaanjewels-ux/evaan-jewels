@@ -61,6 +61,8 @@ interface ProductSearchResult {
   category?: { name: string } | null;
   sizes?: string[];
   colors?: string[];
+  isOutOfStock?: boolean;
+  isActive?: boolean;
 }
 
 interface BillItem {
@@ -82,8 +84,14 @@ interface ExistingCustomer {
   billCount: number;
 }
 
-export default function BillForm() {
+interface BillFormProps {
+  /** "bill" = classic bills page; "offline" = in-store order from Orders */
+  mode?: "bill" | "offline";
+}
+
+export default function BillForm({ mode = "bill" }: BillFormProps) {
   const router = useRouter();
+  const isOffline = mode === "offline";
 
   // Product search
   const [productSearch, setProductSearch] = useState("");
@@ -106,10 +114,16 @@ export default function BillForm() {
   // Discount
   const [discountAmount, setDiscountAmount] = useState(0);
 
+  // Mark sold items out of stock (offline jewellery sales)
+  const [markOutOfStock, setMarkOutOfStock] = useState(true);
+
   // Submission
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [createdBillId, setCreatedBillId] = useState<string | null>(null);
+  const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
+  const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
+  const [createdBillNumber, setCreatedBillNumber] = useState<string | null>(null);
 
   const {
     register,
@@ -185,8 +199,9 @@ export default function BillForm() {
     for (let attempt = 0; attempt <= 2; attempt++) {
       try {
         const ts = Date.now();
+        const stockParam = isOffline ? "&inStock=true" : "";
         const res = await fetch(
-          `/api/products?search=${encodeURIComponent(query)}&limit=8&_t=${ts}`,
+          `/api/products?search=${encodeURIComponent(query)}&limit=8${stockParam}&_t=${ts}`,
           { cache: "no-store" }
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -207,7 +222,7 @@ export default function BillForm() {
       }
     }
     setIsSearching(false);
-  }, []);
+  }, [isOffline]);
 
   // Debounced product search
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,6 +318,10 @@ export default function BillForm() {
 
   /** Add product to cart — always creates new line if product has size/color variants */
   const addProduct = (product: ProductSearchResult) => {
+    if (product.isOutOfStock) {
+      toast.error("This product is out of stock");
+      return;
+    }
     const hasVariants = (product.sizes?.length ?? 0) > 0 || (product.colors?.length ?? 0) > 0;
     setBillItems((prev) => {
       if (!hasVariants) {
@@ -392,13 +411,18 @@ export default function BillForm() {
         amountPaid: Math.round(paid * 100) / 100,
         paymentMode: values.paymentMode,
         notes: values.notes,
+        ...(isOffline ? { markOutOfStock } : {}),
       };
 
+      const endpoint = isOffline ? "/api/orders/offline" : "/api/bills";
+      let lastError = isOffline
+        ? "Failed to create offline order"
+        : "Failed to create bill";
+
       // Retry up to 2 times on failure
-      let lastError = "Failed to create bill";
       for (let attempt = 0; attempt <= 2; attempt++) {
         try {
-          const res = await fetch("/api/bills", {
+          const res = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
@@ -406,12 +430,28 @@ export default function BillForm() {
 
           const data = await res.json();
           if (data.success) {
-            setCreatedBillId(data.data._id);
+            if (isOffline) {
+              setCreatedBillId(data.data.billId || data.data.bill?._id);
+              setCreatedOrderId(data.data.orderId || data.data.order?._id);
+              setCreatedOrderNumber(data.data.orderNumber || null);
+              setCreatedBillNumber(data.data.billNumber || null);
+            } else {
+              setCreatedBillId(data.data._id);
+            }
             setIsSuccess(true);
-            toast.success(data.message || "Bill created successfully!");
+            toast.success(
+              data.message ||
+                (isOffline
+                  ? "Offline order created successfully!"
+                  : "Bill created successfully!")
+            );
             return;
           }
-          lastError = data.error || "Failed to create bill";
+          lastError =
+            data.error ||
+            (isOffline
+              ? "Failed to create offline order"
+              : "Failed to create bill");
 
           // Don't retry on validation errors (4xx)
           if (res.status >= 400 && res.status < 500) break;
@@ -425,23 +465,30 @@ export default function BillForm() {
 
       toast.error(lastError);
     } catch {
-      toast.error("Failed to create bill");
+      toast.error(isOffline ? "Failed to create offline order" : "Failed to create bill");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // â”€â”€ Success Screen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const breadcrumbItems = isOffline
+    ? [
+        { label: "Dashboard", href: "/admin/dashboard" },
+        { label: "Orders", href: "/admin/orders" },
+        { label: "Offline Order" },
+      ]
+    : [
+        { label: "Dashboard", href: "/admin/dashboard" },
+        { label: "Bills", href: "/admin/bills" },
+        { label: "New Bill" },
+      ];
+
+  // ── Success Screen ──────────────────────────────────────────────────────
   if (isSuccess && createdBillId) {
+    const pdfUrl = `/api/bills/${createdBillId}/pdf`;
     return (
       <div className="space-y-6">
-        <Breadcrumb
-          items={[
-            { label: "Dashboard", href: "/admin/dashboard" },
-            { label: "Bills", href: "/admin/bills" },
-            { label: "New Bill" },
-          ]}
-        />
+        <Breadcrumb items={breadcrumbItems} />
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -456,35 +503,45 @@ export default function BillForm() {
             <CheckCircle2 className="text-success" size={40} />
           </motion.div>
           <h2 className="text-xl font-heading font-bold text-charcoal-700">
-            Bill Created Successfully!
+            {isOffline ? "Offline Order Created!" : "Bill Created Successfully!"}
           </h2>
-          <p className="text-charcoal-400 mt-2">
-            {billItems.length > 1
-              ? `${billItems.length} items â€” bill is ready to download.`
-              : "Your bill has been generated."}
+          <p className="text-charcoal-400 mt-2 text-center max-w-md">
+            {isOffline && createdOrderNumber
+              ? `Order ${createdOrderNumber}${createdBillNumber ? ` · Bill ${createdBillNumber}` : ""} is ready. Print or download the bill.`
+              : billItems.length > 1
+                ? `${billItems.length} items — bill is ready to print.`
+                : "Your bill has been generated."}
           </p>
           <div className="flex gap-3 mt-6 flex-wrap justify-center">
-            <a
-              href={`/api/bills/${createdBillId}/pdf`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a href={pdfUrl} target="_blank" rel="noopener noreferrer">
               <Button variant="primary">
                 <FileText size={16} />
-                Download PDF
+                Print / Download Bill
               </Button>
             </a>
-            <Button
-              variant="outline"
-              onClick={() => router.push("/admin/bills")}
-            >
-              View All Bills
-            </Button>
+            {isOffline && createdOrderId ? (
+              <Button
+                variant="outline"
+                onClick={() => router.push(`/admin/orders/${createdOrderId}`)}
+              >
+                View Order
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => router.push("/admin/bills")}
+              >
+                View All Bills
+              </Button>
+            )}
             <Button
               variant="ghost"
               onClick={() => {
                 setIsSuccess(false);
                 setCreatedBillId(null);
+                setCreatedOrderId(null);
+                setCreatedOrderNumber(null);
+                setCreatedBillNumber(null);
                 setBillItems([]);
               }}
             >
@@ -496,23 +553,19 @@ export default function BillForm() {
     );
   }
 
-  // â”€â”€ Main Form â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Main Form ───────────────────────────────────────────────────────────
   return (
     <div className="space-y-6">
-      <Breadcrumb
-        items={[
-          { label: "Dashboard", href: "/admin/dashboard" },
-          { label: "Bills", href: "/admin/bills" },
-          { label: "New Bill" },
-        ]}
-      />
+      <Breadcrumb items={breadcrumbItems} />
 
       <div>
         <h1 className="text-2xl font-heading font-bold text-charcoal-700">
-          Generate Bill
+          {isOffline ? "Create Offline Order" : "Generate Bill"}
         </h1>
         <p className="text-sm text-charcoal-400 mt-1">
-          Add one or more products, then fill in customer details
+          {isOffline
+            ? "Select in-stock products, enter customer details, then print the bill"
+            : "Add one or more products, then fill in customer details"}
         </p>
       </div>
 
@@ -527,9 +580,9 @@ export default function BillForm() {
           <motion.div variants={fadeIn} initial="initial" animate="animate">
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                  <CardTitle className="flex items-center gap-2">
                   <ShoppingCart size={18} className="text-gold-500" />
-                  Bill Items
+                  {isOffline ? "Stock Items" : "Bill Items"}
                   {billItems.length > 0 && (
                     <Badge variant="default" size="sm" className="ml-auto">
                       {billItems.length} item{billItems.length !== 1 ? "s" : ""}
@@ -548,7 +601,11 @@ export default function BillForm() {
                     />
                     <input
                       type="text"
-                      placeholder="Search & add products by name or codeâ€¦"
+                      placeholder={
+                        isOffline
+                          ? "Search in-stock products by name or code…"
+                          : "Search & add products by name or code…"
+                      }
                       value={productSearch}
                       onChange={(e) => setProductSearch(e.target.value)}
                       className="w-full h-11 pl-9 pr-4 rounded-xl border border-charcoal-200 bg-white text-sm text-charcoal-700 focus:outline-none focus:ring-2 focus:ring-gold-500 focus:border-transparent"
@@ -565,37 +622,49 @@ export default function BillForm() {
                           ))}
                         </div>
                       ) : (
-                        productResults.map((product) => (
-                          <button
-                            key={product._id}
-                            type="button"
-                            onClick={() => addProduct(product)}
-                            className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gold-50 transition-colors border-b border-charcoal-50 last:border-0"
-                          >
-                            {product.thumbnailImage && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={product.thumbnailImage}
-                                alt=""
-                                className="w-10 h-10 rounded-lg object-cover shrink-0"
-                              />
-                            )}
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium text-charcoal-700 truncate">
-                                {product.name}
-                              </p>
-                              <p className="text-xs font-mono text-charcoal-400">
-                                {product.productCode}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <PriceDisplay amount={product.totalPrice} size="sm" />
-                              <span className="text-xs text-gold-600 font-semibold border border-gold-300 rounded-full px-2 py-0.5">
-                                + Add
-                              </span>
-                            </div>
-                          </button>
-                        ))
+                        productResults.map((product) => {
+                          const unavailable = !!product.isOutOfStock;
+                          return (
+                            <button
+                              key={product._id}
+                              type="button"
+                              disabled={unavailable}
+                              onClick={() => addProduct(product)}
+                              className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gold-50 transition-colors border-b border-charcoal-50 last:border-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                            >
+                              {product.thumbnailImage && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={product.thumbnailImage}
+                                  alt=""
+                                  className="w-10 h-10 rounded-lg object-cover shrink-0"
+                                />
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium text-charcoal-700 truncate">
+                                  {product.name}
+                                </p>
+                                <p className="text-xs font-mono text-charcoal-400">
+                                  {product.productCode}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {unavailable ? (
+                                  <Badge variant="error" size="sm">
+                                    Out of stock
+                                  </Badge>
+                                ) : (
+                                  <>
+                                    <PriceDisplay amount={product.totalPrice} size="sm" />
+                                    <span className="text-xs text-gold-600 font-semibold border border-gold-300 rounded-full px-2 py-0.5">
+                                      + Add
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   )}
@@ -995,6 +1064,25 @@ export default function BillForm() {
                   rows={3}
                   {...register("notes")}
                 />
+
+                {isOffline && (
+                  <label className="flex items-start gap-3 cursor-pointer rounded-xl border border-charcoal-100 bg-charcoal-50/40 p-3">
+                    <input
+                      type="checkbox"
+                      checked={markOutOfStock}
+                      onChange={(e) => setMarkOutOfStock(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-gold-500"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-charcoal-700">
+                        Mark sold products as out of stock
+                      </span>
+                      <span className="block text-xs text-charcoal-400 mt-0.5">
+                        Recommended for unique jewellery pieces so they leave online inventory
+                      </span>
+                    </span>
+                  </label>
+                )}
               </div>
             </Card>
           </motion.div>
@@ -1146,13 +1234,13 @@ export default function BillForm() {
                     >
                       {isSubmitting ? (
                         <>
-                          <span className="animate-spin">â³</span>
-                          Generatingâ€¦
+                          <span className="animate-spin">⏳</span>
+                          {isOffline ? "Creating…" : "Generating…"}
                         </>
                       ) : (
                         <>
                           <FileText size={16} />
-                          Generate Bill
+                          {isOffline ? "Create Order & Bill" : "Generate Bill"}
                         </>
                       )}
                     </Button>
@@ -1192,12 +1280,12 @@ export default function BillForm() {
               {isSubmitting ? (
                 <>
                   <span className="animate-spin">⏳</span>
-                  Generating…
+                  {isOffline ? "Creating…" : "Generating…"}
                 </>
               ) : (
                 <>
                   <FileText size={16} />
-                  Generate Bill
+                  {isOffline ? "Create Order & Bill" : "Generate Bill"}
                 </>
               )}
             </Button>

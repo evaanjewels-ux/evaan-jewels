@@ -6,11 +6,13 @@ import { motion } from "framer-motion";
 import {
   Search,
   ShoppingBag,
-  Eye,
   Filter,
   ArrowRight,
+  Plus,
+  Store,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -31,6 +33,7 @@ interface OrderItem {
   _id: string;
   orderNumber: string;
   status: string;
+  source?: "online" | "offline";
   shippingAddress: {
     fullName: string;
     phone: string;
@@ -158,6 +161,12 @@ export default function OrdersListPage() {
             {total} total order{total !== 1 ? "s" : ""}
           </p>
         </div>
+        <Link href="/admin/orders/offline">
+          <Button variant="primary">
+            <Store size={18} />
+            Create Offline Order
+          </Button>
+        </Link>
       </div>
 
       {/* Search & Filters */}
@@ -241,7 +250,17 @@ export default function OrdersListPage() {
           description={
             search || status || paymentStatus
               ? "Try adjusting your filters"
-              : "Orders will appear here when customers place them"
+              : "Orders will appear here when customers place them online, or create an offline order in-store"
+          }
+          action={
+            !search && !status && !paymentStatus ? (
+              <Link href="/admin/orders/offline">
+                <Button variant="primary">
+                  <Plus size={18} />
+                  Create Offline Order
+                </Button>
+              </Link>
+            ) : undefined
           }
         />
       ) : (
@@ -271,13 +290,18 @@ export default function OrdersListPage() {
                           <StatusIcon className="h-5 w-5" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <p className="font-mono text-sm font-semibold text-charcoal-700">
                               {order.orderNumber}
                             </p>
                             <Badge variant={statusVariant} size="sm">
                               {conf.label}
                             </Badge>
+                            {order.source === "offline" && (
+                              <Badge variant="info" size="sm">
+                                Offline
+                              </Badge>
+                            )}
                           </div>
                           <p className="text-xs text-charcoal-400">
                             {order.shippingAddress.fullName} &middot;{" "}
@@ -300,7 +324,13 @@ export default function OrdersListPage() {
                                 ? "COD"
                                 : order.payment.method === "bank_transfer"
                                   ? "Bank"
-                                  : "UPI"}
+                                  : order.payment.method === "cash"
+                                    ? "Cash"
+                                    : order.payment.method === "card"
+                                      ? "Card"
+                                      : order.payment.method === "razorpay"
+                                        ? "Online"
+                                        : "UPI"}
                             </Badge>
                             <Badge variant={paymentBadgeVariant} size="sm">
                               {order.payment.status.charAt(0).toUpperCase() +

@@ -52,7 +52,7 @@ export interface IShippingAddress {
 }
 
 export interface IPaymentInfo {
-  method: "razorpay" | "cod" | "upi" | "bank_transfer";
+  method: "razorpay" | "cod" | "upi" | "bank_transfer" | "cash" | "card";
   transactionId?: string;
   status: "pending" | "received" | "verified" | "failed" | "refunded";
   paidAt?: Date;
@@ -96,6 +96,10 @@ export interface IOrder {
     | "shipped"
     | "delivered"
     | "cancelled";
+  /** online = website checkout; offline = in-store / admin-created */
+  source?: "online" | "offline";
+  /** Linked bill for printable invoice (offline orders) */
+  bill?: mongoose.Types.ObjectId;
   cancelReason?: string;
   timeline: IOrderTimeline[];
   trackingNumber?: string;
@@ -143,7 +147,7 @@ const PaymentInfoSchema = new Schema(
   {
     method: {
       type: String,
-      enum: ["razorpay", "cod", "upi", "bank_transfer"],
+      enum: ["razorpay", "cod", "upi", "bank_transfer", "cash", "card"],
       required: true,
     },
     transactionId: { type: String, default: "" },
@@ -230,6 +234,16 @@ const OrderSchema = new Schema<IOrder>(
     trackingUrl: { type: String, default: "" },
     notes: { type: String, default: "" },
     customerNotes: { type: String, default: "" },
+    source: {
+      type: String,
+      enum: ["online", "offline"],
+      default: "online",
+      index: true,
+    },
+    bill: {
+      type: Schema.Types.ObjectId,
+      ref: "Bill",
+    },
     emailsSent: {
       placed: { type: Boolean, default: false },
       paymentConfirmed: { type: Boolean, default: false },

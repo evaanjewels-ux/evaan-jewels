@@ -65,6 +65,12 @@ export async function GET(request: NextRequest) {
 
     if (isNewArrival === "true") filter.isNewArrival = true;
     if (isOutOfStock === "true") filter.isOutOfStock = true;
+    if (isOutOfStock === "false") filter.isOutOfStock = false;
+    // Convenience: inStock=true → active + available pieces only
+    if (searchParams.get("inStock") === "true") {
+      filter.isOutOfStock = false;
+      filter.isActive = true;
+    }
     if (isFeatured === "true") filter.isFeatured = true;
 
     const skip = (page - 1) * limit;

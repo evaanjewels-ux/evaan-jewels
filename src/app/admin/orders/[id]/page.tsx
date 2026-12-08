@@ -14,8 +14,11 @@ import {
   Save,
   ExternalLink,
   Package,
+  FileText,
+  PenTool,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -33,6 +36,8 @@ interface OrderDetail {
   _id: string;
   orderNumber: string;
   status: string;
+  source?: "online" | "offline";
+  bill?: string;
   items: {
     product: string;
     productSnapshot: {
@@ -290,18 +295,42 @@ export default function OrderDetailPage() {
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-mono text-xl font-bold text-charcoal-700">
                 {order.orderNumber}
               </h1>
               <Badge variant={PAYMENT_BADGE[order.status] || "gold"}>
                 {statusConf.label}
               </Badge>
+              {order.source === "offline" && (
+                <Badge variant="info">Offline</Badge>
+              )}
             </div>
             <p className="text-sm text-charcoal-400">
-              Placed on {formatDate(order.createdAt)}
+              {order.source === "offline" ? "Created" : "Placed"} on{" "}
+              {formatDate(order.createdAt)}
             </p>
           </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/admin/designer-works/new?orderId=${order._id}`}>
+            <Button variant="outline">
+              <PenTool className="h-4 w-4" />
+              Designer Work Sheet
+            </Button>
+          </Link>
+          {order.bill && (
+            <a
+              href={`/api/bills/${order.bill}/pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Button variant="primary">
+                <FileText className="h-4 w-4" />
+                Print Bill
+              </Button>
+            </a>
+          )}
         </div>
       </div>
 

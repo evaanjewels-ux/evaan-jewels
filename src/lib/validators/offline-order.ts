@@ -1,0 +1,45 @@
+import { z } from "zod";
+
+const customerSchema = z.object({
+  name: z.string().min(1, "Customer name is required"),
+  phone: z.string().min(10, "Valid phone number is required"),
+  email: z.string().email().optional().or(z.literal("")),
+  address: z.string().optional().default(""),
+  city: z.string().optional().default(""),
+  state: z.string().optional().default(""),
+  pincode: z.string().optional().default(""),
+});
+
+const discountSchema = z.object({
+  type: z.enum(["fixed", "percentage"]),
+  value: z.number().min(0),
+  amount: z.number().min(0),
+});
+
+const itemSchema = z.object({
+  product: z.string().min(1, "Product ID required"),
+  quantity: z.number().int().min(1).default(1),
+  selectedSize: z.string().optional(),
+  selectedColor: z.string().optional(),
+});
+
+export const offlineOrderCreateSchema = z
+  .object({
+    items: z.array(itemSchema).min(1, "Add at least one product"),
+    customer: customerSchema,
+    customerRef: z.string().optional(),
+    discount: discountSchema.optional(),
+    finalAmount: z.number().min(0),
+    amountPaid: z.number().min(0).default(0),
+    paymentMode: z
+      .enum(["cash", "card", "upi", "bank_transfer"])
+      .default("cash"),
+    notes: z.string().optional().default(""),
+    /** Mark sold products as out of stock (default true for jewellery pieces) */
+    markOutOfStock: z.boolean().optional().default(true),
+  })
+  .refine((d) => d.amountPaid <= d.finalAmount, {
+    message: "Amount paid cannot exceed the final amount",
+  });
+
+export type OfflineOrderCreateInput = z.infer<typeof offlineOrderCreateSchema>;
