@@ -41,6 +41,7 @@ const billFormSchema = z.object({
   customerPhone: z.string().min(10, "Valid phone number required"),
   customerEmail: z.string().email("Invalid email").optional().or(z.literal("")),
   customerAddress: z.string().optional().default(""),
+  customerGstin: z.string().optional().default(""),
   discountType: z.enum(["fixed", "percentage"]).default("fixed"),
   discountValue: z.number().min(0).default(0),
   amountPaid: z.number().min(0).default(0),
@@ -48,6 +49,8 @@ const billFormSchema = z.object({
     .enum(["cash", "card", "upi", "bank_transfer"])
     .default("cash"),
   notes: z.string().optional().default(""),
+  gstEnabled: z.boolean().default(true),
+  gstPercentage: z.number().min(0).max(40).default(3),
 });
 
 type BillFormValues = z.output<typeof billFormSchema>;
@@ -117,6 +120,11 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
   // Mark sold items out of stock (offline jewellery sales)
   const [markOutOfStock, setMarkOutOfStock] = useState(true);
 
+  // Additional bill charges (packing, hallmark, etc.)
+  const [additionalCharges, setAdditionalCharges] = useState<
+    Array<{ name: string; amount: number }>
+  >([]);
+
   // Submission
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -139,21 +147,31 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
       customerPhone: "",
       customerEmail: "",
       customerAddress: "",
+      customerGstin: "",
       discountType: "fixed",
       discountValue: 0,
       amountPaid: 0,
       paymentMode: "cash",
       notes: "",
+      gstEnabled: true,
+      gstPercentage: 3,
     },
   });
 
   const discountType = watch("discountType");
   const discountValue = watch("discountValue");
   const amountPaid = watch("amountPaid");
+  const gstEnabled = watch("gstEnabled");
+  const gstPercentage = watch("gstPercentage");
 
   // Total across all items
   const itemsTotal = billItems.reduce(
     (sum, item) => sum + item.product.totalPrice * item.quantity,
+    0
+  );
+
+  const chargesTotal = additionalCharges.reduce(
+    (sum, c) => sum + (c.amount || 0),
     0
   );
 
@@ -172,7 +190,11 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
     }
   }, [discountType, discountValue, itemsTotal, billItems.length]);
 
-  const finalAmount = Math.max(0, itemsTotal - discountAmount);
+  const taxableAmount = Math.max(0, itemsTotal - discountAmount + chargesTotal);
+  const gstAmount = gstEnabled
+    ? Math.round(taxableAmount * ((gstPercentage || 0) / 100) * 100) / 100
+    : 0;
+  const finalAmount = Math.max(0, taxableAmount + gstAmount);
 
   // Auto-set amountPaid when payFullAmount is true
   useEffect(() => {
@@ -397,6 +419,7 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
           phone: values.customerPhone,
           email: values.customerEmail || undefined,
           address: values.customerAddress || undefined,
+          gstin: values.customerGstin || undefined,
         },
         customerRef: linkedCustomer?._id || undefined,
         discount:
@@ -407,10 +430,16 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
                 amount: discountAmount,
               }
             : undefined,
+        additionalCharges: additionalCharges.filter((c) => c.name && c.amount > 0),
+        gstEnabled: values.gstEnabled,
+        gstPercentage: values.gstPercentage,
+        taxableAmount: Math.round(taxableAmount * 100) / 100,
+        gstAmount: Math.round(gstAmount * 100) / 100,
         finalAmount: Math.round(finalAmount * 100) / 100,
         amountPaid: Math.round(paid * 100) / 100,
         paymentMode: values.paymentMode,
         notes: values.notes,
+        sendSms: true,
         ...(isOffline ? { markOutOfStock } : {}),
       };
 
@@ -957,6 +986,39 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
                     {...register("customerAddress")}
                   />
                 </div>
+                <div className="flex gap-2 items-end">
+                  <div className="flex-1">
+                    <Input
+                      label="Customer GSTIN"
+                      placeholder="22AAAAA0000A1Z5"
+                      {...register("customerGstin")}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={async () => {
+                      const gstin = watch("customerGstin");
+                      if (!gstin) return;
+                      try {
+                        const res = await fetch("/api/erp/gstin/verify", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ gstin }),
+                        });
+                        const data = await res.json();
+                        if (data.success) {
+                          setValue("customerGstin", data.data.normalized);
+                          toast.success("GSTIN verified");
+                        } else toast.error(data.error || "Invalid GSTIN");
+                      } catch {
+                        toast.error("GSTIN verification failed");
+                      }
+                    }}
+                  >
+                    Verify
+                  </Button>
+                </div>
               </div>
             </Card>
           </motion.div>
@@ -981,6 +1043,90 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
                   options={[...PAYMENT_MODES]}
                   {...register("paymentMode")}
                 />
+
+                <div className="space-y-3 rounded-xl border border-charcoal-100 p-3">
+                  <label className="flex items-center gap-2 text-sm text-charcoal-700">
+                    <input
+                      type="checkbox"
+                      className="accent-gold-500"
+                      {...register("gstEnabled")}
+                    />
+                    GST billing (uncheck for Non-GST bill)
+                  </label>
+                  {gstEnabled && (
+                    <Input
+                      label="GST %"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={40}
+                      {...register("gstPercentage", { valueAsNumber: true })}
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-medium text-charcoal-600">
+                      Additional charges
+                    </p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setAdditionalCharges((prev) => [
+                          ...prev,
+                          { name: "", amount: 0 },
+                        ])
+                      }
+                    >
+                      <Plus size={14} />
+                      Add
+                    </Button>
+                  </div>
+                  {additionalCharges.map((charge, idx) => (
+                    <div key={idx} className="flex gap-2 items-center">
+                      <Input
+                        placeholder="Charge name"
+                        value={charge.name}
+                        onChange={(e) =>
+                          setAdditionalCharges((prev) =>
+                            prev.map((c, i) =>
+                              i === idx ? { ...c, name: e.target.value } : c
+                            )
+                          )
+                        }
+                      />
+                      <Input
+                        type="number"
+                        placeholder="Amount"
+                        value={charge.amount || ""}
+                        onChange={(e) =>
+                          setAdditionalCharges((prev) =>
+                            prev.map((c, i) =>
+                              i === idx
+                                ? { ...c, amount: parseFloat(e.target.value) || 0 }
+                                : c
+                            )
+                          )
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() =>
+                          setAdditionalCharges((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
 
                 {/* Payment amount toggle */}
                 {billItems.length > 0 && (
@@ -1169,6 +1315,29 @@ export default function BillForm({ mode = "bill" }: BillFormProps) {
                         </p>
                       )}
                     </div>
+
+                    {chargesTotal > 0 && (
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-charcoal-500">Extra charges</span>
+                        <span className="font-mono">{formatCurrency(chargesTotal)}</span>
+                      </div>
+                    )}
+                    {gstEnabled && (
+                      <>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-charcoal-500">Taxable</span>
+                          <span className="font-mono">
+                            {formatCurrency(taxableAmount)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-charcoal-500">
+                            GST ({gstPercentage || 0}%)
+                          </span>
+                          <span className="font-mono">{formatCurrency(gstAmount)}</span>
+                        </div>
+                      </>
+                    )}
 
                     {/* Final Amount */}
                     <div className="pt-3 border-t-2 border-gold-200">

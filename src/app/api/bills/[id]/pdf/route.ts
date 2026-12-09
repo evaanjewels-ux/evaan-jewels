@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import dbConnect from "@/lib/db";
 import Bill from "@/models/Bill";
+import { getErpSettings } from "@/models/ErpSettings";
 import { generateBillPDF } from "@/lib/pdf";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +16,10 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     await dbConnect();
     const { id } = await params;
 
-    const bill = await Bill.findById(id)
-      .populate("generatedBy", "name email")
-      .lean();
+    const [bill, erp] = await Promise.all([
+      Bill.findById(id).populate("generatedBy", "name email").lean(),
+      getErpSettings(),
+    ]);
 
     if (!bill) {
       return NextResponse.json(
@@ -44,9 +46,25 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
             }))
           : undefined,
       discount: billDoc.discount,
+      additionalCharges: billDoc.additionalCharges,
+      gstEnabled: billDoc.gstEnabled,
+      gstPercentage: billDoc.gstPercentage,
+      taxableAmount: billDoc.taxableAmount,
+      gstAmount: billDoc.gstAmount,
       finalAmount: billDoc.finalAmount,
       notes: billDoc.notes,
       generatedBy: billDoc.generatedBy as { name: string } | null,
+      branding: {
+        companyName: erp.companyName,
+        tagline: erp.tagline,
+        address: erp.address,
+        phone: erp.phone,
+        gstin: erp.gstin,
+        logoUrl: erp.logoUrl,
+        signatureUrl: erp.signatureUrl,
+        qrCodeUrl: erp.qrCodeUrl,
+        paperSize: erp.paperSize,
+      },
     });
 
     // Return PDF as downloadable response

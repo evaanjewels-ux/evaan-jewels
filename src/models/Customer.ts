@@ -31,6 +31,8 @@ const CustomerSchema = new Schema<ICustomerRecord>(
     },
     email: { type: String, trim: true, default: "" },
     address: { type: String, trim: true, default: "" },
+    gstin: { type: String, trim: true, uppercase: true, default: "" },
+    gstinVerified: { type: Boolean, default: false },
     totalDebt: { type: Number, default: 0, min: 0 },
     totalPurchases: { type: Number, default: 0, min: 0 },
     totalPaid: { type: Number, default: 0, min: 0 },

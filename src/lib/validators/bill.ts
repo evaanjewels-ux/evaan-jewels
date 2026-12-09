@@ -5,6 +5,7 @@ const customerSchema = z.object({
   phone: z.string().min(10, "Valid phone number is required"),
   email: z.string().email().optional().or(z.literal("")),
   address: z.string().optional().default(""),
+  gstin: z.string().optional().default(""),
 });
 
 const discountSchema = z.object({
@@ -19,6 +20,7 @@ const billItemSchema = z.object({
   quantity: z.number().int().min(1).default(1),
   selectedSize: z.string().optional(),
   selectedColor: z.string().optional(),
+  itemDiscount: discountSchema.optional(),
 });
 
 export const billCreateSchema = z
@@ -31,10 +33,24 @@ export const billCreateSchema = z
     // Link to existing customer record
     customerRef: z.string().optional(),
     discount: discountSchema.optional(),
+    additionalCharges: z
+      .array(
+        z.object({
+          name: z.string().min(1),
+          amount: z.number().min(0),
+        })
+      )
+      .optional()
+      .default([]),
+    gstEnabled: z.boolean().optional().default(true),
+    gstPercentage: z.number().min(0).max(40).optional().default(3),
+    taxableAmount: z.number().min(0).optional(),
+    gstAmount: z.number().min(0).optional(),
     finalAmount: z.number().min(0),
     amountPaid: z.number().min(0).default(0),
     paymentMode: z.enum(["cash", "card", "upi", "bank_transfer"]).default("cash"),
     notes: z.string().optional().default(""),
+    sendSms: z.boolean().optional().default(false),
   })
   .refine((d) => d.product || (d.items && d.items.length > 0), {
     message: "Either product or at least one item is required",

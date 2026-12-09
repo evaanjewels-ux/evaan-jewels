@@ -49,6 +49,7 @@ interface BillPDFData {
     phone: string;
     email?: string;
     address?: string;
+    gstin?: string;
   };
   /** Single product (backward compat) */
   productSnapshot: ProductSnapshotPDF;
@@ -62,12 +63,28 @@ interface BillPDFData {
     value: number;
     amount: number;
   } | null;
+  additionalCharges?: Array<{ name: string; amount: number }>;
+  gstEnabled?: boolean;
+  gstPercentage?: number;
+  taxableAmount?: number;
+  gstAmount?: number;
   finalAmount: number;
   notes?: string;
   generatedBy?: { name: string } | null;
+  branding?: {
+    companyName?: string;
+    tagline?: string;
+    address?: string;
+    phone?: string;
+    gstin?: string;
+    logoUrl?: string;
+    signatureUrl?: string;
+    qrCodeUrl?: string;
+    paperSize?: "A4" | "A5" | "Letter" | "Thermal-80";
+  };
 }
 
-// Shop details — could be moved to env/config
+// Shop details — overridable via branding / ERP settings
 const SHOP = {
   name: "Evaan Jewels",
   tagline: "Premium Gold & Diamond Jewelry",
@@ -75,6 +92,13 @@ const SHOP = {
   phone: "+91 96541 48574",
   gstin: "07BEFPG0156P2ZC",
 };
+
+function resolvePageSize(paper?: string): "A4" | "A5" | [number, number] {
+  if (paper === "A5") return "A5";
+  if (paper === "Letter") return "A4"; // Letter approximated
+  if (paper === "Thermal-80") return [226.77, 841.89]; // 80mm width
+  return "A4";
+}
 
 /** Format amount for PDF without Unicode rupee symbol */
 function fmtAmt(amount: number | undefined | null): string {
@@ -87,8 +111,16 @@ function fmtAmt(amount: number | undefined | null): string {
 export async function generateBillPDF(bill: BillPDFData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     try {
+      const shop = {
+        name: bill.branding?.companyName || SHOP.name,
+        tagline: bill.branding?.tagline || SHOP.tagline,
+        address: bill.branding?.address || SHOP.address,
+        phone: bill.branding?.phone || SHOP.phone,
+        gstin: bill.branding?.gstin || SHOP.gstin,
+      };
+
       const doc = new PDFDocument({
-        size: "A4",
+        size: resolvePageSize(bill.branding?.paperSize),
         margins: { top: 40, bottom: 40, left: 50, right: 50 },
       });
 
@@ -113,17 +145,17 @@ export async function generateBillPDF(bill: BillPDFData): Promise<Buffer> {
       y += 8;
 
       doc.fontSize(22).font("Helvetica-Bold").fillColor("#1a1a1a");
-      doc.text(SHOP.name, 50, y, { width: pageWidth, align: "center" });
+      doc.text(shop.name, 50, y, { width: pageWidth, align: "center" });
       y += 28;
 
       doc.fontSize(9).font("Helvetica").fillColor("#666666");
-      doc.text(SHOP.tagline, 50, y, { width: pageWidth, align: "center" });
+      doc.text(shop.tagline, 50, y, { width: pageWidth, align: "center" });
       y += 14;
 
       doc.fontSize(8).fillColor("#888888");
-      doc.text(SHOP.address, 50, y, { width: pageWidth, align: "center" });
+      doc.text(shop.address, 50, y, { width: pageWidth, align: "center" });
       y += 12;
-      doc.text(`Phone: ${SHOP.phone} | GSTIN: ${SHOP.gstin}`, 50, y, {
+      doc.text(`Phone: ${shop.phone} | GSTIN: ${shop.gstin}`, 50, y, {
         width: pageWidth,
         align: "center",
       });
@@ -177,6 +209,11 @@ export async function generateBillPDF(bill: BillPDFData): Promise<Buffer> {
       if (bill.customer.address) {
         doc.font("Helvetica-Bold").text("Address:", 58, y);
         doc.font("Helvetica").text(bill.customer.address, 140, y, { width: pageWidth - 100 });
+        y += 14;
+      }
+      if (bill.customer.gstin) {
+        doc.font("Helvetica-Bold").text("GSTIN:", 58, y);
+        doc.font("Helvetica").text(bill.customer.gstin, 140, y);
         y += 14;
       }
       y += 10;
@@ -386,6 +423,36 @@ export async function generateBillPDF(bill: BillPDFData): Promise<Buffer> {
         doc.text("Discount:", 300, y);
         doc.text(discLabel, 370, y);
         doc.font("Helvetica-Bold").text(`- Rs.${fmtAmt(bill.discount.amount)}`, 420, y, {
+          width: 80,
+          align: "right",
+        });
+        y += 18;
+      }
+
+      if (bill.additionalCharges && bill.additionalCharges.length > 0) {
+        for (const charge of bill.additionalCharges) {
+          ensureSpace(16);
+          doc.fontSize(9).font("Helvetica").fillColor("#333333");
+          doc.text(charge.name + ":", 300, y);
+          doc.font("Helvetica-Bold").text(`Rs.${fmtAmt(charge.amount)}`, 420, y, {
+            width: 80,
+            align: "right",
+          });
+          y += 14;
+        }
+      }
+
+      if (bill.gstEnabled && (bill.gstAmount || 0) > 0) {
+        ensureSpace(28);
+        doc.fontSize(9).font("Helvetica").fillColor("#333333");
+        doc.text("Taxable:", 300, y);
+        doc.text(`Rs.${fmtAmt(bill.taxableAmount || 0)}`, 420, y, {
+          width: 80,
+          align: "right",
+        });
+        y += 14;
+        doc.text(`GST (${bill.gstPercentage ?? 0}%):`, 300, y);
+        doc.text(`Rs.${fmtAmt(bill.gstAmount || 0)}`, 420, y, {
           width: 80,
           align: "right",
         });

@@ -7,6 +7,8 @@ import { getNextSequence } from "@/models/Counter";
 import { billCreateSchema } from "@/lib/validators/bill";
 import { generateBillNumber } from "@/lib/utils";
 import { auth } from "@/lib/auth";
+import { verifyGstin } from "@/lib/gstin";
+import { sendSaleSms } from "@/lib/sms";
 
 export const dynamic = "force-dynamic";
 
@@ -119,12 +121,8 @@ export async function POST(request: NextRequest) {
     // ── Resolve items ──────────────────────────────────────────────────────
     // New multi-item flow: validatedData.items[]
     // Legacy single-product flow: validatedData.product
-    let resolvedItems: Array<{
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      product: any;
-      quantity: number;
-      productSnapshot: Record<string, unknown>;
-    }> = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let resolvedItems: any[] = [];
 
     if (validatedData.items && validatedData.items.length > 0) {
       // Fetch all products in parallel
@@ -139,13 +137,22 @@ export async function POST(request: NextRequest) {
           return { product: p, quantity: item.quantity, selectedSize: item.selectedSize, selectedColor: item.selectedColor };
         })
       );
-      resolvedItems = products.map(({ product: p, quantity, selectedSize, selectedColor }) => ({
-        product: p._id,
-        quantity,
-        selectedSize,
-        selectedColor,
-        productSnapshot: { ...buildSnapshot(p), selectedSize, selectedColor },
-      }));
+      resolvedItems = products.map(({ product: p, quantity, selectedSize, selectedColor }, idx) => {
+        const itemInput = validatedData.items![idx];
+        const unitPrice = (p as { totalPrice?: number }).totalPrice || 0;
+        const rawLine = unitPrice * quantity;
+        const itemDisc = itemInput.itemDiscount?.amount || 0;
+        return {
+          product: p._id,
+          quantity,
+          selectedSize,
+          selectedColor,
+          itemDiscount: itemInput.itemDiscount,
+          unitPrice,
+          lineTotal: Math.max(0, rawLine - itemDisc),
+          productSnapshot: { ...buildSnapshot(p), selectedSize, selectedColor },
+        };
+      });
     } else if (validatedData.product) {
       // Legacy single-product
       const p = await Product.findById(validatedData.product)
@@ -184,15 +191,33 @@ export async function POST(request: NextRequest) {
         : validatedData.finalAmount;
     const unpaidAmount = Math.max(0, validatedData.finalAmount - amountPaid);
 
+    // GSTIN on customer snapshot
+    let customerGstin = validatedData.customer.gstin || "";
+    if (customerGstin) {
+      const check = verifyGstin(customerGstin);
+      customerGstin = check.valid ? check.normalized : customerGstin.toUpperCase();
+    }
+
+    const gstEnabled = validatedData.gstEnabled !== false;
+    const gstPercentage = validatedData.gstPercentage ?? 3;
+    const additionalCharges = validatedData.additionalCharges || [];
+    const taxableAmount = validatedData.taxableAmount ?? 0;
+    const gstAmount = gstEnabled ? validatedData.gstAmount ?? 0 : 0;
+
     // Calculate discount against total (client already calculated, but re-validate)
     const bill = await Bill.create({
       billNumber,
       product: resolvedItems[0].product,
-      customer: validatedData.customer,
+      customer: { ...validatedData.customer, gstin: customerGstin || undefined },
       customerRef: validatedData.customerRef || undefined,
       productSnapshot: primarySnapshot,
       items: resolvedItems,
       discount: validatedData.discount,
+      additionalCharges,
+      gstEnabled,
+      gstPercentage: gstEnabled ? gstPercentage : 0,
+      taxableAmount,
+      gstAmount,
       finalAmount: validatedData.finalAmount,
       amountPaid,
       paymentMode: validatedData.paymentMode,
@@ -231,6 +256,11 @@ export async function POST(request: NextRequest) {
         customerRecord.email = validatedData.customer.email;
       if (validatedData.customer.address)
         customerRecord.address = validatedData.customer.address;
+      if (customerGstin) {
+        customerRecord.gstin = customerGstin;
+        const check = verifyGstin(customerGstin);
+        customerRecord.gstinVerified = check.valid;
+      }
 
       customerRecord.paymentHistory.push({
         bill: bill._id,
@@ -256,11 +286,14 @@ export async function POST(request: NextRequest) {
       await bill.save();
     } else {
       // Create a new customer record automatically
+      const gstCheck = customerGstin ? verifyGstin(customerGstin) : null;
       const newCustomer = await Customer.create({
         name: validatedData.customer.name,
         phone: validatedData.customer.phone,
         email: validatedData.customer.email || "",
         address: validatedData.customer.address || "",
+        gstin: customerGstin || "",
+        gstinVerified: gstCheck?.valid || false,
         totalDebt: unpaidAmount,
         totalPurchases: validatedData.finalAmount,
         totalPaid: amountPaid,
@@ -289,10 +322,26 @@ export async function POST(request: NextRequest) {
       await bill.save();
     }
 
+    // SMS on sale
+    let smsResult: { sent: boolean; reason?: string } | undefined;
+    if (validatedData.sendSms !== false) {
+      smsResult = await sendSaleSms({
+        phone: validatedData.customer.phone,
+        billNumber,
+        amount: validatedData.finalAmount,
+        customerName: validatedData.customer.name,
+      });
+      if (smsResult.sent) {
+        bill.smsSent = true;
+        await bill.save();
+      }
+    }
+
     return NextResponse.json(
       {
         success: true,
         data: bill,
+        sms: smsResult,
         message: `Bill ${billNumber} created successfully`,
       },
       { status: 201 }

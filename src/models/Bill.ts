@@ -7,6 +7,7 @@ const CustomerSchema = new Schema(
     phone: { type: String, required: [true, "Phone number is required"] },
     email: { type: String },
     address: { type: String },
+    gstin: { type: String },
   },
   { _id: false }
 );
@@ -28,6 +29,22 @@ const BillItemSchema = new Schema(
     selectedSize: { type: String },
     selectedColor: { type: String },
     productSnapshot: { type: Schema.Types.Mixed },
+    /** Item-level discount */
+    itemDiscount: {
+      type: { type: String, enum: ["fixed", "percentage"] },
+      value: { type: Number, min: 0, default: 0 },
+      amount: { type: Number, min: 0, default: 0 },
+    },
+    unitPrice: { type: Number, min: 0 },
+    lineTotal: { type: Number, min: 0 },
+  },
+  { _id: false }
+);
+
+const AdditionalChargeSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    amount: { type: Number, required: true, min: 0 },
   },
   { _id: false }
 );
@@ -60,6 +77,11 @@ const BillSchema = new Schema<IBill>(
       default: [],
     },
     discount: DiscountSchema,
+    additionalCharges: { type: [AdditionalChargeSchema], default: [] },
+    gstEnabled: { type: Boolean, default: true },
+    gstPercentage: { type: Number, default: 3, min: 0 },
+    taxableAmount: { type: Number, default: 0, min: 0 },
+    gstAmount: { type: Number, default: 0, min: 0 },
     finalAmount: {
       type: Number,
       required: [true, "Final amount is required"],
@@ -76,6 +98,7 @@ const BillSchema = new Schema<IBill>(
       default: "cash",
     },
     notes: { type: String },
+    smsSent: { type: Boolean, default: false },
     generatedBy: {
       type: Schema.Types.ObjectId,
       ref: "Admin",

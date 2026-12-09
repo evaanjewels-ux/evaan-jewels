@@ -11,6 +11,7 @@ import {
   ShoppingCart,
   ImageIcon,
   PenTool,
+  Building2,
   type LucideIcon,
 } from "lucide-react";
 
@@ -66,6 +67,11 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
     title: "Designer Works",
     href: "/admin/designers",
     icon: PenTool,
+  },
+  {
+    title: "ERP",
+    href: "/admin/erp",
+    icon: Building2,
   },
   {
     title: "Customers",
@@ -132,6 +138,11 @@ export const ADMIN_MORE_NAV_ITEMS: NavItem[] = [
     title: "Designer Works",
     href: "/admin/designers",
     icon: PenTool,
+  },
+  {
+    title: "ERP",
+    href: "/admin/erp",
+    icon: Building2,
   },
   {
     title: "Bills",

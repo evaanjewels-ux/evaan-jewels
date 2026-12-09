@@ -241,6 +241,8 @@ export interface ICustomerRecord {
   phone: string;
   email?: string;
   address?: string;
+  gstin?: string;
+  gstinVerified?: boolean;
   totalDebt: number;
   totalPurchases: number;
   totalPaid: number;
@@ -259,6 +261,7 @@ export interface ICustomer {
   phone: string;
   email?: string;
   address?: string;
+  gstin?: string;
 }
 
 export interface IDiscount {
@@ -273,6 +276,14 @@ export interface IBillItem {
   productSnapshot: Record<string, unknown>;
   selectedSize?: string;
   selectedColor?: string;
+  itemDiscount?: IDiscount;
+  unitPrice?: number;
+  lineTotal?: number;
+}
+
+export interface IBillAdditionalCharge {
+  name: string;
+  amount: number;
 }
 
 export interface IBill {
@@ -284,10 +295,16 @@ export interface IBill {
   productSnapshot: Record<string, unknown>;
   items?: IBillItem[];
   discount?: IDiscount;
+  additionalCharges?: IBillAdditionalCharge[];
+  gstEnabled?: boolean;
+  gstPercentage?: number;
+  taxableAmount?: number;
+  gstAmount?: number;
   finalAmount: number;
   amountPaid: number;
   paymentMode: "cash" | "card" | "upi" | "bank_transfer";
   notes?: string;
+  smsSent?: boolean;
   generatedBy: Types.ObjectId;
   createdAt: Date;
 }
